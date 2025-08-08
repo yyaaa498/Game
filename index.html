@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Jumping Ball Runner</title>
+<style>
+  body, html {
+    margin:0; padding:0; overflow:hidden;
+    background: linear-gradient(135deg, #56ccf2, #2f80ed);
+    font-family: Arial, sans-serif;
+  }
+  #game {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    background: linear-gradient(to top, #70e1f5, #ffd194);
+    overflow: hidden;
+  }
+  #ground {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 80px; /* Толще пол */
+    background: repeating-linear-gradient(
+      45deg,
+      #27ae60,
+      #27ae60 10px,
+      #2ecc71 10px,
+      #2ecc71 20px
+    );
+    box-shadow: inset 0 8px 20px #1e8449;
+    z-index: 1;
+  }
+  #ball {
+    position: absolute;
+    bottom: 80px;
+    left: 50px;
+    width: 50px;
+    height: 50px;
+    background: radial-gradient(circle at 20% 20%, #ff4444, #aa0000);
+    border-radius: 50%;
+    box-shadow: 0 0 20px #ff4444cc;
+    z-index: 2;
+  }
+  #ball::before {
+    content: '';
+    position: absolute;
+    top: 15px; left: 15px;
+    width: 10px; height: 10px;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 0 5px black;
+  }
+  .obstacle {
+    position: absolute;
+    bottom: 80px;
+    background: linear-gradient(45deg, #f9d423, #ff4e50);
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 0 15px #ff4e50bb inset;
+    z-index: 2;
+  }
+  #score, #highscore {
+    position: absolute;
+    top: 15px;
+    font-size: 24px;
+    color: white;
+    text-shadow: 2px 2px 6px #0008;
+    z-index: 3;
+    user-select: none;
+  }
+  #score { left: 15px; }
+  #highscore { right: 15px; }
+  #gameover {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.7);
+    color: white;
+    font-size: 36px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+    display: none;
+    z-index: 4;
+  }
+  #gameover button {
+    margin-top: 20px;
+    padding: 10px 25px;
+    font-size: 20px;
+    border: none;
+    border-radius: 8px;
+    background: #ff4444;
+    color: white;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+
+<div id="game" tabindex="0" aria-label="Jumping Ball Runner Game">
+  <div id="ground"></div>
+  <div id="ball" aria-label="Player ball"></div>
+  <div id="score">Score: 0</div>
+  <div id="highscore">Best: 0</div>
+  <div id="gameover" role="alert" aria-live="assertive">
+    Game Over!<br />
+    <button id="restart">Restart</button>
+  </div>
+</div>
+
+<!-- Звуки -->
+<audio id="soundJump" src="https://actions.google.com/sounds/v1/cartoon/boing.ogg" preload="auto"></audio>
+<audio id="soundDoubleJump" src="https://actions.google.com/sounds/v1/cartoon/pop.ogg" preload="auto"></audio>
+<audio id="soundHit" src="https://actions.google.com/sounds/v1/cartoon/metal_thud_and_hit.ogg" preload="auto"></audio>
+<audio id="soundLand" src="https://actions.google.com/sounds/v1/footsteps/footstep_grass_1.ogg" preload="auto"></audio>
+<audio id="soundWind" src="https://actions.google.com/sounds/v1/environment/wind_whistling.ogg" preload="auto" loop></audio>
+
+<script>
+(() => {
+  const game = document.getElementById('game');
+  const ball = document.getElementById('ball');
+  const ground = document.getElementById('ground');
+  const scoreEl = document.getElementById('score');
+  const highscoreEl = document.getElementById('highscore');
+  const gameover = document.getElementById('gameover');
+  const restartBtn = document.getElementById('restart');
+
+  const soundJump = document.getElementById('soundJump');
+  const soundDoubleJump = document.getElementById('soundDoubleJump');
+  const soundHit = document.getElementById('soundHit');
+  const soundLand = document.getElementById('soundLand');
+  const soundWind = document.getElementById('soundWind');
+
+  soundWind.volume = 0.1;
+  soundWind.play().catch(() => {});
+
+  const gravity = 0.7;
+  const jumpPower = 14;       // первый прыжок чуть сильнее
+  const doubleJumpPower = 18; // второй прыжок выше
+  const groundHeight = 80;
+  let ballY = groundHeight;
+  let ballVY = 0;
+
+  let jumpCount = 0;          // счетчик прыжков (0,1,2)
+
+  let obstacles = [];
+  let obstacleSpeed = 3.5;
+  let obstacleTimer = 0;
+  let spawnInterval = 1800;
+
+  let score = 0;
+  let gameRunning = false;
+
+  let lastTime = performance.now();
+
+  let highscore = localStorage.getItem('jumpingBallHighscore') || 0;
+  highscoreEl.textContent = 'Best: ' + highscore;
+
+  function createObstacle() {
+    const obs = document.createElement('div');
+    obs.classList.add('obstacle');
+
+    const width = 20 + Math.random() * 30;
+    const height = 40 + Math.random() * 60;
+    obs.style.width = width + 'px';
+    obs.style.height = height + 'px';
+    obs.style.bottom = groundHeight + 'px';
+    obs.style.left = game.clientWidth + 'px';
+
+    game.appendChild(obs);
+    obstacles.push({el: obs, width, height});
+  }
+
+  function reset() {
+    obstacles.forEach(o => o.el.remove());
+    obstacles = [];
+    ballY = groundHeight;
+    ballVY = 0;
+    jumpCount = 0;
+    score = 0;
+    obstacleSpeed = 3.5;
+    obstacleTimer = 0;
+    spawnInterval = 1800;
+    gameRunning = true;
+    gameover.style.display = 'none';
+    scoreEl.textContent = 'Score: 0';
+    ball.style.bottom = ballY + 'px';
+    lastTime = performance.now();
+    requestAnimationFrame(gameLoop);
+  }
+
+  function gameOver() {
+    gameRunning = false;
+    gameover.style.display = 'flex';
+    soundHit.play();
+    if(score > highscore) {
+      highscore = score;
+      localStorage.setItem('jumpingBallHighscore', highscore);
+      highscoreEl.textContent = 'Best: ' + highscore;
+    }
+  }
+
+  function jump() {
+    if (!gameRunning) return;
+
+    if (jumpCount < 2) {
+      if (jumpCount === 0) {
+        ballVY = jumpPower;
+        soundJump.currentTime = 0;
+        soundJump.volume = 1;
+        soundJump.play();
+      } else {
+        ballVY = doubleJumpPower;
+        soundDoubleJump.currentTime = 0;
+        soundDoubleJump.volume = 1;
+        soundDoubleJump.play();
+      }
+      jumpCount++;
+    }
+  }
+
+  game.addEventListener('click', jump);
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      jump();
+    }
+  });
+  restartBtn.addEventListener('click', reset);
+
+  function gameLoop(now) {
+    if (!gameRunning) return;
+    const dt = now - lastTime;
+    lastTime = now;
+
+    ballVY -= gravity;
+    ballY += ballVY;
+    if (ballY < groundHeight) {
+      if(jumpCount > 0) {
+        // Звук приземления
+        soundLand.currentTime = 0;
+        soundLand.volume = 0.3;
+        soundLand.play();
+      }
+      ballY = groundHeight;
+      ballVY = 0;
+      jumpCount = 0;
+    }
+    ball.style.bottom = ballY + 'px';
+
+    obstacleTimer += dt;
+    if (obstacleTimer > spawnInterval) {
+      createObstacle();
+      obstacleTimer = 0;
+      if(spawnInterval > 700) spawnInterval -= 10;
+      obstacleSpeed += 0.02;
+    }
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      let o = obstacles[i];
+      let left = parseFloat(o.el.style.left);
+      left -= obstacleSpeed;
+      o.el.style.left = left + 'px';
+
+      const ballLeft = 50;
+      const ballRight = ballLeft + 50;
+      const ballTop = ballY + 50;
+      const ballBottom = ballY;
+
+      const obsLeft = left;
+      const obsRight = left + o.width;
+      const obsTop = groundHeight + o.height;
+      const obsBottom = groundHeight;
+
+      const hitX = ballRight > obsLeft && ballLeft < obsRight;
+      const hitY = ballBottom < obsTop && ballTop > obsBottom;
+
+      if (hitX && hitY) {
+        gameOver();
+        return;
+      }
+
+      if (left + o.width < 0) {
+        o.el.remove();
+        obstacles.splice(i, 1);
+        score++;
+        scoreEl.textContent = 'Score: ' + score;
+      }
+    }
+
+    requestAnimationFrame(gameLoop);
+  }
+
+  reset();
+})();
+</script>
+
+</body>
+  </html>
